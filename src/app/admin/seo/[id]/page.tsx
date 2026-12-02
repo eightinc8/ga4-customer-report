@@ -97,7 +97,8 @@ export default async function SeoAnalysisPage({ params }: { params: Promise<{ id
               json_extract(data, '$.h1') AS h1,
               json_extract(data, '$.sc.avgPos') AS avg_pos,
               json_extract(data, '$.sc.totalImp') AS total_imp,
-              json_extract(data, '$.sc.totalClicks') AS total_clicks
+              json_extract(data, '$.sc.totalClicks') AS total_clicks,
+              json_extract(data, '$.backfilled') AS backfilled
        FROM seo_analysis
        WHERE user_id = ? AND week_start >= (SELECT MIN(week_start) FROM (SELECT DISTINCT week_start FROM seo_analysis WHERE user_id = ? ORDER BY week_start DESC LIMIT 52))
        ORDER BY path, week_start`

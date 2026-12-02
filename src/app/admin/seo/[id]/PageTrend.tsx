@@ -223,7 +223,10 @@ export default function PageTrend({ userId, path }: { userId: number; path: stri
             {[...pts].reverse().map((p) => (
               <tr key={p.week} className={`border-b border-gray-50 ${changeWeeks.has(p.week) ? "bg-amber-50" : ""}`}>
                 <td className="px-2 py-1 text-gray-800 whitespace-nowrap">{weekLabel(p.week)}</td>
-                <td className="px-2 py-1 text-gray-500 whitespace-nowrap">{dateLabel(p.analyzedAt)}</td>
+                <td className="px-2 py-1 text-gray-500 whitespace-nowrap">
+                  {dateLabel(p.analyzedAt)}
+                  {p.backfilled && <span className="ml-1 text-[10px] text-gray-400" title="障害で受け取れなかった週を後から取り直したもの。順位・表示などの数字はその週の値、ページ内容は取り直した日の時点">取り直し</span>}
+                </td>
                 <td className="px-2 py-1 text-right tabular-nums">{p.imp && p.imp > 0 && p.avgPos !== null ? p.avgPos.toFixed(1) : "-"}</td>
                 <td className="px-2 py-1 text-right tabular-nums">{p.imp !== null ? p.imp.toLocaleString() : "-"}</td>
                 <td className="px-2 py-1 text-right tabular-nums">{p.clicks !== null ? p.clicks.toLocaleString() : "-"}</td>

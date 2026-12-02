@@ -54,6 +54,7 @@ export async function GET(request: NextRequest) {
       avg_pos: sc?.avgPos ?? null,
       total_imp: sc?.totalImp ?? null,
       total_clicks: sc?.totalClicks ?? null,
+      backfilled: d.backfilled === true,
     };
     points.push(toPoint(hr));
     for (const q of sc?.queries || []) {

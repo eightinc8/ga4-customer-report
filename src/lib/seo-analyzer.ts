@@ -27,6 +27,7 @@ export interface SeoInput {
   organicSessions: number;
   aiSessions: number;
   sc?: ScSummary | null;
+  backfilled?: boolean; // 障害などで後から取り直した週（ページ内容は取り直した日の時点）
 }
 
 export interface SeoCheck {

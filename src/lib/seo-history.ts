@@ -21,6 +21,7 @@ export interface HistoryRow {
   avg_pos: number | null;
   total_imp: number | null;
   total_clicks: number | null;
+  backfilled?: number | boolean | null;
 }
 
 export interface WeekPoint {
@@ -37,6 +38,7 @@ export interface WeekPoint {
   avgPos: number | null;
   imp: number | null;
   clicks: number | null;
+  backfilled: boolean; // 後から取り直した週。順位などの数字は正しいが、ページ内容は取り直した日の時点
 }
 
 export type ChangeField = "title" | "description" | "h1";
@@ -97,6 +99,7 @@ export function toPoint(r: HistoryRow): WeekPoint {
     avgPos: num(r.avg_pos),
     imp: num(r.total_imp),
     clicks: num(r.total_clicks),
+    backfilled: r.backfilled === 1 || r.backfilled === true,
   };
 }
 
@@ -137,13 +140,16 @@ export function effectOf(points: WeekPoint[], changeWeek: string, n = 4): Effect
   };
 }
 
-/** 連続する週の比較でタイトル・説明文・h1 の変更を検出（両週ともクロール成功している場合のみ） */
+/**
+ * 連続する週の比較でタイトル・説明文・h1 の変更を検出（両週ともクロール成功している場合のみ）
+ * 後から取り直した週はページ内容が取り直した日の時点なので比較に使わない
+ */
 export function detectChanges(path: string, points: WeekPoint[], n = 4): ChangeEvent[] {
   const events: ChangeEvent[] = [];
   const fields: ChangeField[] = ["title", "description", "h1"];
   let prev: WeekPoint | null = null;
   for (const p of points) {
-    if (!p.crawlOk) continue;
+    if (!p.crawlOk || p.backfilled) continue;
     if (prev) {
       for (const f of fields) {
         if (prev[f] !== p[f]) {

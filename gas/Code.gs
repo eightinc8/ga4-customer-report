@@ -96,8 +96,9 @@ function syncCustomersToVPS() {
 /**
  * GA4からデータを取得（今週 + 先週）
  */
-function fetchGA4Data(propertyId, customer) {
-  var today = new Date();
+function fetchGA4Data(propertyId, customer, refDate) {
+  // refDate を渡すと「その日を今日とみなして」直前の1週間を取得する（欠けた週の取り直し用）
+  var today = refDate ? new Date(refDate.getTime()) : new Date();
   var dayOfWeek = today.getDay();
 
   // 今週の月曜日を基準にする
@@ -749,7 +750,7 @@ function isAiSource(source) {
 /**
  * 上位ページのSEO分析データを集めてVPSへ送信（クロール・採点はVPS側で実行）
  */
-function runSeoAnalysis(customer, weekStart, weekEnd) {
+function runSeoAnalysis(customer, weekStart, weekEnd, opts) {
   var propertyId = customer.propertyId;
 
   // ページ分類ルール（VPSで登録）。サービス（CV直結）に分類したパスは流入が少なくても必ず対象に含める
@@ -813,6 +814,8 @@ function runSeoAnalysis(customer, weekStart, weekEnd) {
       };
     })
   };
+  // 取り直し: ページ内容（タイトル等）は取り直した日の時点になるため、VPS側で変更検出から外す
+  if (opts && opts.backfill) payload.backfill = true;
   pushSeoToVPS(payload);
 }
 
@@ -1153,6 +1156,87 @@ function testSeoAllCustomers() {
     }
   });
   Logger.log('全社送信完了。VPS側でクロール・採点中（数分後に画面を再読み込み）');
+}
+
+// ===== 復旧用: 欠けた週の取り直し =====
+//
+// 2026-11-03 の VPS の OS 更新で Node.js が 20→22 に上がり、VPS がデータを受け取れなくなった。
+// そのため 2026-11-02〜11-29 の4週分（週次レポート・SEO分析）が全顧客で欠けている。
+// backfillMissedWeeks() を一度実行すると、古い週から順に全顧客分を取り直す。
+// GAS の実行時間上限（6分）に掛からないよう約4分半で区切り、1分後に自分自身を再実行する
+// トリガーを作って続きを処理する。全部終わるとそのトリガーは自動で消える。
+// 進捗はスクリプトプロパティ BACKFILL_DONE に保存（やり直すときは resetBackfill()）。
+
+var BACKFILL_WEEKS = ['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'];
+var BACKFILL_KEY = 'BACKFILL_DONE';
+var BACKFILL_TIME_LIMIT_MS = 270 * 1000;
+
+function backfillMissedWeeks() {
+  var started = Date.now();
+  var props = PropertiesService.getScriptProperties();
+  var done = JSON.parse(props.getProperty(BACKFILL_KEY) || '{}');
+  var customers = getCustomersFromSheet().filter(function (c) { return c.status === '有効'; });
+
+  var tasks = [];
+  BACKFILL_WEEKS.forEach(function (weekStart) {
+    customers.forEach(function (c) {
+      var key = weekStart + '|' + c.propertyId;
+      if (!done[key]) tasks.push({ weekStart: weekStart, customer: c, key: key });
+    });
+  });
+
+  var processed = 0;
+  for (var i = 0; i < tasks.length; i++) {
+    if (Date.now() - started > BACKFILL_TIME_LIMIT_MS) break;
+    var t = tasks[i];
+    var c = t.customer;
+    try {
+      // 対象週の翌週の月曜（正午）を「今日」とみなす → 直前の月〜日 = 対象週
+      var ref = new Date(t.weekStart + 'T12:00:00+09:00');
+      ref.setDate(ref.getDate() + 7);
+      var report = fetchGA4Data(c.propertyId, c, ref);
+      if (report.weekStart !== t.weekStart) {
+        throw new Error('対象週の計算がずれています（期待 ' + t.weekStart + ' / 実際 ' + report.weekStart + '）');
+      }
+      pushToVPS(c.propertyId, report);
+      try {
+        runSeoAnalysis(c, report.weekStart, report.weekEnd, { backfill: true });
+      } catch (se) {
+        logResult(c.companyName, '復旧SEO失敗 ' + t.weekStart, se.message);
+      }
+      logResult(c.companyName, '復旧成功 ' + t.weekStart, '');
+      done[t.key] = 'ok';
+    } catch (e) {
+      // 失敗した組み合わせは何度も繰り返さない（実行ログに残すので、原因を直してから resetBackfill → 再実行）
+      logResult(c.companyName, '復旧失敗 ' + t.weekStart, e.message);
+      Logger.log('復旧失敗 ' + t.weekStart + ' ' + c.companyName + ': ' + e.message);
+      done[t.key] = 'error';
+    }
+    props.setProperty(BACKFILL_KEY, JSON.stringify(done));
+    processed++;
+  }
+
+  var remaining = tasks.length - processed;
+  scheduleBackfillContinuation_(remaining > 0);
+  var errors = Object.keys(done).filter(function (k) { return done[k] === 'error'; }).length;
+  Logger.log('復旧: 今回 ' + processed + '件 / 残り ' + remaining + '件 / 失敗 累計' + errors + '件' +
+    (remaining > 0 ? '（1分後に自動で続きを実行します）' : '（すべて完了）'));
+}
+
+function scheduleBackfillContinuation_(needMore) {
+  ScriptApp.getProjectTriggers().forEach(function (tr) {
+    if (tr.getHandlerFunction() === 'backfillMissedWeeks') ScriptApp.deleteTrigger(tr);
+  });
+  if (needMore) {
+    ScriptApp.newTrigger('backfillMissedWeeks').timeBased().after(60 * 1000).create();
+  }
+}
+
+/** 復旧の進捗を消して最初からやり直せるようにする（自動継続のトリガーも消す） */
+function resetBackfill() {
+  PropertiesService.getScriptProperties().deleteProperty(BACKFILL_KEY);
+  scheduleBackfillContinuation_(false);
+  Logger.log('復旧の進捗をリセットしました');
 }
 
 // ===== ユーティリティ =====
