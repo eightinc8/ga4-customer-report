@@ -1207,6 +1207,12 @@ function backfillMissedWeeks() {
       logResult(c.companyName, '復旧成功 ' + t.weekStart, '');
       done[t.key] = 'ok';
     } catch (e) {
+      // VPS 自体がデータを受け取れない（反映前など）ときは、失敗として記録せずにここで止める
+      if (/^VPS API error: 5\d\d/.test(e.message)) {
+        Logger.log('VPS がデータを受け取れません（' + e.message.slice(0, 80) + '）。サーバーの反映後にもう一度実行してください。');
+        scheduleBackfillContinuation_(false);
+        return;
+      }
       // 失敗した組み合わせは何度も繰り返さない（実行ログに残すので、原因を直してから resetBackfill → 再実行）
       logResult(c.companyName, '復旧失敗 ' + t.weekStart, e.message);
       Logger.log('復旧失敗 ' + t.weekStart + ' ' + c.companyName + ': ' + e.message);
